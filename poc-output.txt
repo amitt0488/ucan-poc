@@ -1,0 +1,85 @@
+=== UCAN E2E POC -- Trusted Agent Access (iso-ucan) ===
+
+[PHASE 0 -- KEYS]
+  platformDID:  did:key:z6MkwNhz3crBSJup4o2fd2XtPFb8XhjzA1e12o9BQXDsrRSu
+  agentDID:     did:key:z6MkqpdMT1PmUMYxwTasQ4JKEiTPfwEwKmgh7CnUJQj53fRH
+  mcpServerDID: did:key:z6MksPyxopfVXLVBEtFzL14AcRXZ6SVJB99cB39uAYHLdreW
+
+[PHASE 3 -- DELEGATION]
+  pol_structured: {"amount":50000,"currency":"EUR"}
+  compiled pol:   [["<=",".amount",50000],["==",".currency","EUR"]]
+  cmd:    /procurement/order/create
+  iss:    did:key:z6MkwNhz3crBSJup4o2fd2XtPFb8XhjzA1e12o9BQXDsrRSu  (platform, self-signed root)
+  aud:    did:key:z6MkqpdMT1PmUMYxwTasQ4JKEiTPfwEwKmgh7CnUJQj53fRH  (agent)
+  sub:    did:key:z6MkwNhz3crBSJup4o2fd2XtPFb8XhjzA1e12o9BQXDsrRSu
+  CID:    bafyreiexioi3wzkbd3rsixhdskw7ur2pkjh5ithd7uavvefd3xmb52gfue
+  status: ACTIVE
+
+[PHASE 5 -- INVOCATION]
+  iss:   did:key:z6MkqpdMT1PmUMYxwTasQ4JKEiTPfwEwKmgh7CnUJQj53fRH  (agent)
+  sub:   did:key:z6MkwNhz3crBSJup4o2fd2XtPFb8XhjzA1e12o9BQXDsrRSu  (platform, resource owner)
+  aud:   did:key:z6MksPyxopfVXLVBEtFzL14AcRXZ6SVJB99cB39uAYHLdreW  (MCP server)
+  args:  {"amount":45000,"currency":"EUR","vendor":"Acme Corp"}
+  prf:   [bafyreiexioi3wzkbd3rsixhdskw7ur2pkjh5ithd7uavvefd3xmb52gfue]
+  exp:   2026-06-26T19:10:27.000Z (~5 min)
+  CID:   bafyreihggdmdqkiu5yrbdb4hielbv455wn6n5zg74nccerqkhhdgits34a
+
+[PHASE 6 -- VERIFY]
+
+[HAPPY PATH]
+  Step 1 -- decode                     PASS  invocation decoded from DAG-CBOR
+  Step 2 -- time bounds                PASS  exp: 2026-06-26T19:10:27.000Z
+  Step 3 -- invocation Varsig          PASS  signature valid (iss: did:key:z6MkqpdMT1PmUMYxwTasQ4JKEiTPf…)
+  Step 4 -- prf chain                  PASS  1 proof(s) verified; principal + subject alignment OK
+  Step 5 -- revocation                 PASS  all proof CIDs ACTIVE (resolveProof returned delegations)
+  Step 6 -- cmd+pol                    PASS  cmd OK; pol: [["<=",".amount",50000],["==",".currency","EUR"]]
+  Step 7 -- intent                     PASS  purpose: procurement.purchase_order
+  RESULT: ALLOW
+  signingMode:        PLATFORM_DELEGATED
+  effectiveCmd:       /procurement/order/create
+  effectivePol:       [["<=",".amount",50000],["==",".currency","EUR"]]
+  declaredIntent:     procurement.purchase_order
+
+
+--- NEGATIVE TESTS ---
+
+[TEST: pol enforcement at MINT time (amount 55000 > pol cap 50000)]
+  RESULT: DENY (caught at mint time)  ->  UCAN Invocation invalid arguments, expected {"amount":55000,"currency":"EUR","vendor":"Acme Corp"} to be valid for policy [["<=",".amount",50000],["==",".currency","EUR"]] 
+
+[TEST: pol enforcement at MINT time (wrong currency USD != EUR)]
+  RESULT: DENY (caught at mint time)  ->  UCAN Invocation invalid arguments, expected {"amount":45000,"currency":"USD","vendor":"Acme Corp"} to be valid for policy [["<=",".amount",50000],["==",".currency","EUR"]] 
+
+[TEST: revoked delegation]
+  Step 4 -- prf chain                  FAIL  Cannot read properties of undefined (reading 'validate')
+  RESULT: DENY  ->  Cannot read properties of undefined (reading 'validate')
+
+  [Waiting 2.5s for exp=now+1 to lapse...]
+
+[TEST: expired invocation]
+  Step 2 -- time bounds                FAIL  UCAN expiration must be in the future. Received: 1782500728 but current time is 1782500730
+  RESULT: DENY  ->  UCAN expiration must be in the future. Received: 1782500728 but current time is 1782500730
+
+[TEST: principal misalignment (delegation.aud != invocation.iss)]
+  RESULT: DENY (caught at mint time)  ->  UCAN Invocation principal alignment mismatch, expected did:key:z6MksoJRaELtbd1HfhWCEbXcvSABPykLitEh9YQww2e9KaVV but got did:key:z6MkqpdMT1PmUMYxwTasQ4JKEiTPfwEwKmgh7CnUJQj53fRH
+
+[TEST: missing intent (IBAC FR-050 violation)]
+  Step 1 -- decode                     PASS  invocation decoded from DAG-CBOR
+  Step 2 -- time bounds                PASS  exp: 2026-06-26T19:10:27.000Z
+  Step 3 -- invocation Varsig          PASS  signature valid (iss: did:key:z6MkqpdMT1PmUMYxwTasQ4JKEiTPf…)
+  Step 4 -- prf chain                  PASS  1 proof(s) verified; principal + subject alignment OK
+  Step 5 -- revocation                 PASS  all proof CIDs ACTIVE (resolveProof returned delegations)
+  Step 6 -- cmd+pol                    PASS  cmd OK; pol: [["<=",".amount",50000],["==",".currency","EUR"]]
+  Step 7 -- intent                     FAIL  meta.intent.purpose missing — IBAC requires explicit WHY on every invocation (FR-050)
+  RESULT: DENY  ->  meta.intent.purpose missing — IBAC requires explicit WHY on every invocation (FR-050)
+
+[TEST: untrusted chain root (subject misalignment, impostor != platform)]
+  RESULT: DENY (caught at mint time)  ->  UCAN Invocation subject alignment mismatch, expected did:key:z6MkgHSgN7zYueXnLfrNnxyLCquRHfDnu1HqUNuA9DwccewL but got did:key:z6MkwNhz3crBSJup4o2fd2XtPFb8XhjzA1e12o9BQXDsrRSu
+
+
+--- INSPECTOR (https://inspector.ucan.xyz/) ---
+
+Invocation token (base64url, no padding) -- paste into inspector:
+glhAy4XLnuWtmgQI-a5CyrFpesjm1m3uXtc4mWkgM0otNI-oG7btvWeyeFq-NRkzcjb_blx_3i3BbUIvSymzvX3CA6JhaEg0Ae0B7QETcXN1Y2FuL2ludkAxLjAuMC1yYy4xqWNhdWR4OGRpZDprZXk6ejZNa3NQeXhvcGZWWExWQkV0RnpMMTRBY1JYWjZTVkpCOTljQjM5dUFZSExkcmVXY2NtZHgZL3Byb2N1cmVtZW50L29yZGVyL2NyZWF0ZWNleHAaaj7Oo2Npc3N4OGRpZDprZXk6ejZNa3FwZE1UMVBtVU1ZeHdUYXNRNEpLRWlUUGZ3RXdLbWdoN0NuVUpRajUzZlJIY3ByZoHYKlglAAFxEiCXQ5G7ZUEe4yRc45Kt-kdPUk_UTOP9AVqQo93YHujFoWNzdWJ4OGRpZDprZXk6ejZNa3dOaHozY3JCU0p1cDRvMmZkMlh0UEZiOFhoanpBMWUxMm85QlFYRHNyUlN1ZGFyZ3OjZmFtb3VudBmvyGZ2ZW5kb3JpQWNtZSBDb3JwaGN1cnJlbmN5Y0VVUmRtZXRhoWZpbnRlbnSiZ3B1cnBvc2V4GnByb2N1cmVtZW50LnB1cmNoYXNlX29yZGVyaXN0YXRlbWVudHguU3VibWl0IHB1cmNoYXNlIG9yZGVyIGZvciBBY21lIENvcnAsIDQ1MDAwIEVVUmVub25jZUwWDhSx3Ccdngi1-L4
+
+Delegation token (base64url, no padding) -- paste into inspector:
+glhAe2ECYIza3wCiR08QrIzZBt8g7jHwyaj_NKBA1ATVX-L-ljUo120CWVsv6f3DxyHga3sR0TjQGYIlttuFVjoiA6JhaEg0Ae0B7QETcXN1Y2FuL2RsZ0AxLjAuMC1yYy4xqGNhdWR4OGRpZDprZXk6ejZNa3FwZE1UMVBtVU1ZeHdUYXNRNEpLRWlUUGZ3RXdLbWdoN0NuVUpRajUzZlJIY2NtZHgZL3Byb2N1cmVtZW50L29yZGVyL2NyZWF0ZWNleHAaaywbd2Npc3N4OGRpZDprZXk6ejZNa3dOaHozY3JCU0p1cDRvMmZkMlh0UEZiOFhoanpBMWUxMm85QlFYRHNyUlN1Y3BvbIKDYjw9Zy5hbW91bnQZw1CDYj09aS5jdXJyZW5jeWNFVVJjc3VieDhkaWQ6a2V5Ono2TWt3Tmh6M2NyQlNKdXA0bzJmZDJYdFBGYjhYaGp6QTFlMTJvOUJRWERzclJTdWRtZXRhomZpbnRlbnSiZ3B1cnBvc2V4GnByb2N1cmVtZW50LnB1cmNoYXNlX29yZGVyaXN0YXRlbWVudHg-QXV0aG9yaXNlIGFnZW50IHRvIHN1Ym1pdCBwdXJjaGFzZSBvcmRlcnMgd2l0aGluIHBvbGljeSBsaW1pdHNoYXBwcm92YWykZG5vdGV4MVVzZXIgYXBwcm92ZWQgdmlhIGxpbmsgY2xpY2sgKFIxIGFzc3VyYW5jZSBsZXZlbClmbWV0aG9kbUxJTktfQ0xJQ0tfUjFqYXBwcm92ZWRBdHgYMjAyNi0wNi0yNlQxOTowNToyNy44MDRaamFwcHJvdmVkQnlwdXNlckBleGFtcGxlLmNvbWVub25jZUyAIiPqa5yJXsagS_Y
